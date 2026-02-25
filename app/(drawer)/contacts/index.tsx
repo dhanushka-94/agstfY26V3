@@ -1,0 +1,783 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+  ScrollView,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { useNavigation } from '@react-navigation/native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Ionicons } from '@expo/vector-icons';
+
+import { Colors } from '@/constants/theme';
+import { Contact, fetchContacts, fetchLatestVersionLabel } from '@/constants/api';
+
+// Used to ensure we only fetch from the API once per app run.
+let hasFetchedContactsOnce = false;
+let forceManualReloadOnce = false;
+
+export function resetContactsFetchFlag() {
+  // Used by the Update Contacts screen to force a full reload,
+  // even if the cached version matches the server version.
+  hasFetchedContactsOnce = false;
+  forceManualReloadOnce = true;
+}
+
+const PAGE_SIZE = 50;
+const SEARCH_DEBOUNCE_MS = 400;
+const CACHE_KEY = 'agriStaffContactsCacheV1';
+const FORCE_RELOAD_KEY = 'agriStaffForceReload';
+const TABLET_MIN_WIDTH = 768;
+
+export default function ContactsScreen() {
+  const router = useRouter();
+  const navigation = useNavigation<any>();
+  const { width } = useWindowDimensions();
+  const isWideLayout = width >= TABLET_MIN_WIDTH;
+
+  const [allContacts, setAllContacts] = useState<Contact[]>([]);
+  const [contacts, setContacts] = useState<Contact[]>([]);
+  const [search, setSearch] = useState('');
+  const [designationFilter, setDesignationFilter] = useState('');
+  const [locationFilter, setLocationFilter] = useState('');
+  const [isLoadingAll, setIsLoadingAll] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [totalCount, setTotalCount] = useState<number | null>(null);
+  const [loadedCount, setLoadedCount] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [initialFetchDone, setInitialFetchDone] = useState(false);
+  const [loadMode, setLoadMode] = useState<'idle' | 'initial' | 'update'>('idle');
+  const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const loadFromCache = useCallback(async () => {
+    try {
+      const raw = await AsyncStorage.getItem(CACHE_KEY);
+      if (!raw) {
+        return { hasCache: false, versionLabel: null as string | null };
+      }
+      const parsed = JSON.parse(raw) as {
+        contacts: Contact[];
+        totalCount?: number;
+        versionLabel?: string | null;
+      };
+      if (Array.isArray(parsed.contacts)) {
+        setContacts(parsed.contacts);
+        setLoadedCount(parsed.contacts.length);
+        if (parsed.totalCount != null) {
+          setTotalCount(parsed.totalCount);
+        } else {
+          setTotalCount(parsed.contacts.length);
+        }
+        return { hasCache: true, versionLabel: parsed.versionLabel ?? null };
+      }
+    } catch {
+      // Ignore cache errors and continue.
+    }
+    return { hasCache: false, versionLabel: null as string | null };
+  }, []);
+
+  const applySearchFilter = useCallback(
+    (source: Contact[], mainTerm: string, designationTerm: string, locationTerm: string) => {
+      const main = mainTerm.trim().toLowerCase();
+      const desig = designationTerm.trim().toLowerCase();
+      const loc = locationTerm.trim().toLowerCase();
+
+      if (!main && !desig && !loc) return source;
+
+      return source.filter((c) => {
+        const name = c.fullName?.toLowerCase() ?? '';
+        const designation = c.designation?.name?.toLowerCase() ?? '';
+        const institute = c.institute?.name?.toLowerCase() ?? '';
+        const address = c.address?.toLowerCase() ?? '';
+        const regionalStation = c.regional_station?.name?.toLowerCase() ?? '';
+        const regionalSub = c.regional_sub_station?.toLowerCase() ?? '';
+        const unit = c.unit?.name?.toLowerCase() ?? '';
+        const statusName = c.contactStatus?.name?.toLowerCase().trim() ?? '';
+
+        // Only show contacts whose status is On-Duty or Operational.
+        const isAllowedStatus =
+          statusName === 'on-duty' || statusName === 'operational';
+        if (!isAllowedStatus) {
+          return false;
+        }
+
+        const mainMatch =
+          !main ||
+          name.includes(main) ||
+          designation.includes(main) ||
+          institute.includes(main) ||
+          address.includes(main);
+
+        const desigMatch = !desig || designation.includes(desig);
+
+        const locMatch =
+          !loc ||
+          institute.includes(loc) ||
+          regionalStation.includes(loc) ||
+          regionalSub.includes(loc) ||
+          unit.includes(loc);
+
+        return mainMatch && desigMatch && locMatch;
+      });
+    },
+    [],
+  );
+
+  const loadAllContacts = useCallback(async () => {
+    setIsLoadingAll(true);
+    setIsRefreshing(false);
+    setError(null);
+    setAllContacts([]);
+    setContacts([]);
+    setLoadedCount(0);
+    setTotalCount(null);
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    try {
+      let currentPage = 1;
+      let accumulated: Contact[] = [];
+      let totalFromMeta: number | null = null;
+      let totalPagesFromMeta: number | null = null;
+
+      // Load all pages sequentially, updating progress as we go.
+      // The API returns meta.total and meta.total_pages.
+      // eslint-disable-next-line no-constant-condition
+      while (true) {
+        const { contacts: pageContacts, meta } = await fetchContacts({
+          page: currentPage,
+          perPage: PAGE_SIZE,
+          search,
+          signal: controller.signal,
+        });
+
+        if (!pageContacts.length) {
+          break;
+        }
+
+        accumulated = accumulated.concat(pageContacts);
+        setAllContacts([...accumulated]);
+        setContacts(applySearchFilter(accumulated, search, designationFilter, locationFilter));
+        setLoadedCount(accumulated.length);
+
+        if (meta) {
+          if (meta.total != null) {
+            totalFromMeta = meta.total;
+            setTotalCount(meta.total);
+          }
+          if (meta.total_pages != null) {
+            totalPagesFromMeta = meta.total_pages;
+          }
+        }
+
+        if (meta?.total_pages && currentPage >= meta.total_pages) {
+          break;
+        }
+
+        currentPage += 1;
+      }
+
+      if (totalFromMeta == null) {
+        setTotalCount(accumulated.length);
+      }
+
+      if (!totalPagesFromMeta) {
+        setTotalCount((prev) => prev ?? accumulated.length);
+      }
+
+      // Fetch latest version label and persist full contact list for offline use.
+      let latestVersion: string | null = null;
+      try {
+        latestVersion = await fetchLatestVersionLabel();
+      } catch {
+        latestVersion = null;
+      }
+
+      try {
+        await AsyncStorage.setItem(
+          CACHE_KEY,
+          JSON.stringify({
+            contacts: accumulated,
+            totalCount: totalFromMeta ?? accumulated.length,
+            updatedAt: new Date().toISOString(),
+            versionLabel: latestVersion,
+          }),
+        );
+      } catch {
+        // Ignore cache write errors.
+      }
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') {
+        return;
+      }
+      setError((err as Error).message || 'Failed to load contacts');
+      // On error, try to fall back to cached data.
+      await loadFromCache();
+    } finally {
+      setIsLoadingAll(false);
+      setIsRefreshing(false);
+      setInitialFetchDone(true);
+    }
+  }, [search, designationFilter, locationFilter, loadFromCache, applySearchFilter]);
+
+  useEffect(() => {
+    // On app open, only fetch from API when version has changed or no cache exists.
+    (async () => {
+      if (!hasFetchedContactsOnce) {
+        const forceReloadFlag = await AsyncStorage.getItem(FORCE_RELOAD_KEY);
+        const shouldForceReload = forceReloadFlag === 'true';
+
+        const { hasCache, versionLabel } = await loadFromCache();
+        let remoteVersion: string | null = null;
+        try {
+          remoteVersion = await fetchLatestVersionLabel();
+        } catch {
+          remoteVersion = null;
+        }
+
+        if (shouldForceReload || forceManualReloadOnce) {
+          // Manual update requested: always reload all contacts.
+          setLoadMode('update');
+          await loadAllContacts();
+          forceManualReloadOnce = false;
+          await AsyncStorage.removeItem(FORCE_RELOAD_KEY);
+        } else if (hasCache && remoteVersion && versionLabel && remoteVersion === versionLabel) {
+          // Cached data is already on latest version; just use cache.
+          setInitialFetchDone(true);
+          setLoadMode('idle');
+        } else {
+          // Version changed or no cache: fetch everything.
+          setLoadMode(hasCache ? 'update' : 'initial');
+          await loadAllContacts();
+        }
+
+        hasFetchedContactsOnce = true;
+      } else {
+        // We already fetched during this app session; just mark initial load as done.
+        setInitialFetchDone(true);
+        setLoadMode('idle');
+      }
+    })();
+  }, [loadAllContacts]);
+
+  useEffect(() => {
+    if (searchTimeoutRef.current) {
+      clearTimeout(searchTimeoutRef.current);
+    }
+
+    searchTimeoutRef.current = setTimeout(() => {
+      setIsRefreshing(false);
+      setContacts(applySearchFilter(allContacts, search, designationFilter, locationFilter));
+    }, SEARCH_DEBOUNCE_MS);
+
+    return () => {
+      if (searchTimeoutRef.current) {
+        clearTimeout(searchTimeoutRef.current);
+      }
+    };
+  }, [search, designationFilter, locationFilter, applySearchFilter, allContacts]);
+
+  const handlePressContact = (contact: Contact) => {
+    if (isWideLayout) {
+      setSelectedContact(contact);
+    } else {
+      router.push({
+        pathname: '/contacts/[id]',
+        params: {
+          id: String(contact.id),
+          contact: JSON.stringify(contact),
+        },
+      });
+    }
+  };
+
+  const renderItem = ({ item }: { item: Contact }) => {
+    const titlePrefix = item.title?.name ? `${item.title.name} ` : '';
+    const typeNameRaw = item.contactType?.name ?? '';
+    const typeName = typeNameRaw.toLowerCase();
+    const isPerson = typeName === 'person';
+    const isBuilding = typeName === 'building';
+
+    const displayName =
+      item.fullName && item.fullName.trim().length > 0 ? item.fullName : 'Unnamed contact';
+
+    const designation = item.designation?.name ?? '';
+    const instituteName = item.institute?.name ?? '';
+    const address = item.address ?? '';
+
+    const accentColor = isBuilding ? '#424242' : Colors.light.tint;
+    const secondaryColor = isBuilding ? '#757575' : Colors.light.icon;
+
+    const avatarIcon: keyof typeof Ionicons.glyphMap = isBuilding
+      ? 'business-outline'
+      : 'person-circle-outline';
+    const avatarColor = isBuilding ? 'rgba(66,66,66,0.5)' : 'rgba(46,125,50,0.5)';
+
+    let typeIcon: keyof typeof Ionicons.glyphMap | null = null;
+
+    if (isPerson) {
+      typeIcon = 'person-outline';
+    } else if (isBuilding) {
+      typeIcon = 'business-outline';
+    } else if (typeName) {
+      typeIcon = 'ellipse-outline';
+    }
+
+    return (
+      <TouchableOpacity style={styles.itemContainer} onPress={() => handlePressContact(item)}>
+        <View style={styles.avatarContainer}>
+          <Ionicons name={avatarIcon} size={40} color={avatarColor} />
+        </View>
+        <View style={styles.itemContent}>
+          <Text style={[styles.itemTitle, { color: accentColor }]} numberOfLines={1}>
+            {titlePrefix}
+            {displayName}
+          </Text>
+          {isPerson ? (
+            <>
+              {designation ? (
+                <View style={styles.itemMetaRow}>
+                  <Ionicons name="briefcase-outline" size={14} color={secondaryColor} />
+                  <Text style={[styles.itemSubtitle, { color: secondaryColor }]} numberOfLines={1}>
+                    {designation}
+                  </Text>
+                </View>
+              ) : null}
+              {instituteName ? (
+                <View style={styles.itemMetaRow}>
+                  <Ionicons name="business-outline" size={14} color={secondaryColor} />
+                  <Text style={[styles.itemSubtitle, { color: secondaryColor }]} numberOfLines={1}>
+                    {instituteName}
+                  </Text>
+                </View>
+              ) : null}
+            </>
+          ) : (
+            <>
+              {address ? (
+                <Text style={[styles.itemSubtitle, { color: secondaryColor }]} numberOfLines={2}>
+                  {address}
+                </Text>
+              ) : null}
+            </>
+          )}
+        </View>
+        <View style={styles.typeIconContainer}>
+          {typeIcon ? (
+            <Ionicons
+              name={typeIcon}
+              size={18}
+              color={isBuilding ? '#757575' : Colors.light.tint}
+              style={{ opacity: 0.7 }}
+            />
+          ) : null}
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  const keyExtractor = (item: Contact) => String(item.id);
+
+  const totalForProgress = totalCount ?? (contacts.length || 1);
+  const progressPercent =
+    totalForProgress > 0 ? Math.min(100, Math.round((loadedCount / totalForProgress) * 100)) : 0;
+
+  const showFullScreenLoading = !initialFetchDone || isLoadingAll;
+
+  useEffect(() => {
+    // Hide the navigation header while we are in the full-screen loading states
+    navigation.setOptions({ headerShown: !showFullScreenLoading });
+  }, [navigation, showFullScreenLoading]);
+
+  if (showFullScreenLoading) {
+    const title =
+      loadMode === 'initial'
+        ? 'Downloading contacts'
+        : loadMode === 'update'
+        ? 'Updating contacts'
+        : 'Loading contacts';
+    const subtitle =
+      loadMode === 'initial'
+        ? 'Please wait while all contacts are downloaded for offline use.'
+        : loadMode === 'update'
+        ? 'Please wait while contacts are updated to the latest version.'
+        : 'Please wait while contacts are loading.';
+
+    return (
+      <View style={styles.container}>
+        <View style={styles.loaderContainer}>
+          <ActivityIndicator size="large" color={Colors.light.tint} />
+          <Text style={styles.loadingTitle}>{title}</Text>
+          <Text style={styles.loadingText}>{`${progressPercent}%`}</Text>
+          <View style={styles.progressBar}>
+            <View
+              style={[
+                styles.progressBarFill,
+                { width: `${isNaN(progressPercent) ? 0 : progressPercent}%` },
+              ]}
+            />
+          </View>
+          <Text style={styles.loadingSubtitle}>{subtitle}</Text>
+        </View>
+      </View>
+    );
+  }
+
+  const searchAndFilters = (
+    <>
+      <View style={styles.searchContainer}>
+        <Ionicons name="search-outline" size={18} color={Colors.light.icon} style={styles.searchIcon} />
+        <TextInput
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Search contacts"
+          placeholderTextColor={Colors.light.icon}
+          style={styles.searchInput}
+          autoCorrect={false}
+          autoCapitalize="none"
+        />
+        {search.length > 0 && (
+          <TouchableOpacity onPress={() => setSearch('')}>
+            <Ionicons name="close-circle" size={18} color={Colors.light.icon} />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      <View style={styles.filterContainer}>
+        <Ionicons name="briefcase-outline" size={18} color={Colors.light.icon} style={styles.filterIcon} />
+        <TextInput
+          value={designationFilter}
+          onChangeText={setDesignationFilter}
+          placeholder="Filter by designation"
+          placeholderTextColor={Colors.light.icon}
+          style={styles.filterInput}
+          autoCorrect={false}
+          autoCapitalize="none"
+        />
+        {designationFilter.length > 0 && (
+          <TouchableOpacity onPress={() => setDesignationFilter('')}>
+            <Ionicons name="close-circle" size={18} color={Colors.light.icon} />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      <View style={styles.filterContainer}>
+        <Ionicons name="location-outline" size={18} color={Colors.light.icon} style={styles.filterIcon} />
+        <TextInput
+          value={locationFilter}
+          onChangeText={setLocationFilter}
+          placeholder="Filter by institute / station / unit"
+          placeholderTextColor={Colors.light.icon}
+          style={styles.filterInput}
+          autoCorrect={false}
+          autoCapitalize="none"
+        />
+        {locationFilter.length > 0 && (
+          <TouchableOpacity onPress={() => setLocationFilter('')}>
+            <Ionicons name="close-circle" size={18} color={Colors.light.icon} />
+          </TouchableOpacity>
+        )}
+      </View>
+    </>
+  );
+
+  if (!isWideLayout) {
+    return (
+      <View style={styles.container}>
+        {searchAndFilters}
+        <FlatList
+          data={contacts}
+          keyExtractor={keyExtractor}
+          renderItem={renderItem}
+          refreshing={false}
+          ListEmptyComponent={
+            !isLoadingAll ? (
+              <View style={styles.messageContainer}>
+                <Text style={styles.emptyText}>No contacts found.</Text>
+              </View>
+            ) : null
+          }
+          contentContainerStyle={
+            contacts.length === 0 && !isLoadingAll ? styles.flatListEmpty : undefined
+          }
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      {searchAndFilters}
+      <View style={styles.tabletContent}>
+        <View style={styles.tabletListPane}>
+          <FlatList
+            data={contacts}
+            keyExtractor={keyExtractor}
+            renderItem={renderItem}
+            extraData={selectedContact?.id}
+            refreshing={false}
+            ListEmptyComponent={
+              !isLoadingAll ? (
+                <View style={styles.messageContainer}>
+                  <Text style={styles.emptyText}>No contacts found.</Text>
+                </View>
+              ) : null
+            }
+            contentContainerStyle={
+              contacts.length === 0 && !isLoadingAll ? styles.flatListEmpty : undefined
+            }
+          />
+        </View>
+        <View style={styles.tabletDetailPane}>
+          {selectedContact ? (
+            <ScrollView contentContainerStyle={styles.tabletDetailContent}>
+              <Text style={styles.tabletDetailName}>
+                {selectedContact.title?.name
+                  ? `${selectedContact.title.name} ${selectedContact.fullName}`
+                  : selectedContact.fullName}
+              </Text>
+              {selectedContact.designation?.name ? (
+                <Text style={styles.tabletDetailLine}>
+                  {selectedContact.designation.name}
+                </Text>
+              ) : null}
+              {selectedContact.institute?.name ? (
+                <Text style={styles.tabletDetailLine}>
+                  {selectedContact.institute.name}
+                </Text>
+              ) : null}
+              {selectedContact.address ? (
+                <Text style={styles.tabletDetailLine}>{selectedContact.address}</Text>
+              ) : null}
+            </ScrollView>
+          ) : (
+            <View style={styles.tabletDetailPlaceholder}>
+              <Text style={styles.tabletPlaceholderTitle}>Select a contact</Text>
+              <Text style={styles.tabletPlaceholderSubtitle}>
+                Choose a contact from the list to view details here.
+              </Text>
+            </View>
+          )}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.light.background,
+  },
+  tabletContent: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  tabletListPane: {
+    flex: 1,
+    borderRightWidth: 1,
+    borderRightColor: Colors.light.divider,
+  },
+  tabletDetailPane: {
+    flex: 1.2,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  tabletDetailContent: {
+    paddingVertical: 8,
+  },
+  tabletDetailName: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.light.text,
+    marginBottom: 4,
+  },
+  tabletDetailLine: {
+    fontSize: 13,
+    color: Colors.light.icon,
+    marginTop: 2,
+  },
+  tabletDetailContent: {
+    paddingVertical: 8,
+  },
+  searchContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: Colors.light.divider,
+    backgroundColor: '#ffffff',
+  },
+  searchIcon: {
+    marginRight: 8,
+  },
+  searchInput: {
+    flex: 1,
+    color: Colors.light.text,
+    paddingVertical: 4,
+  },
+  filterContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    marginBottom: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: Colors.light.divider,
+    backgroundColor: '#ffffff',
+  },
+  filterIcon: {
+    marginRight: 8,
+  },
+  filterInput: {
+    flex: 1,
+    color: Colors.light.text,
+    paddingVertical: 2,
+    fontSize: 13,
+  },
+  summaryRow: {
+    marginHorizontal: 16,
+    marginBottom: 4,
+  },
+  summaryText: {
+    fontSize: 12,
+    color: Colors.light.icon,
+  },
+  itemContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    marginHorizontal: 12,
+    marginVertical: 6,
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.light.divider,
+    shadowColor: '#000',
+    shadowOpacity: 0.04,
+    shadowOffset: { width: 0, height: 1 },
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  typeIconContainer: {
+    marginLeft: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarContainer: {
+    marginRight: 12,
+  },
+  itemContent: {
+    flex: 1,
+  },
+  itemTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.light.text,
+    marginBottom: 2,
+  },
+  itemSubtitle: {
+    fontSize: 13,
+    color: Colors.light.icon,
+    marginBottom: 4,
+  },
+  itemMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  itemMetaText: {
+    fontSize: 13,
+    color: Colors.light.icon,
+  },
+  loaderContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingTitle: {
+    marginTop: 12,
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 20,
+    fontWeight: '700',
+    color: Colors.light.text,
+    opacity: 0.6,
+  },
+  progressBar: {
+    marginTop: 12,
+    width: '70%',
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: Colors.light.divider,
+    overflow: 'hidden',
+  },
+  progressBarFill: {
+    height: '100%',
+    backgroundColor: Colors.light.tint,
+    borderRadius: 3,
+  },
+  loadingSubtitle: {
+    marginTop: 8,
+    fontSize: 12,
+    color: Colors.light.icon,
+    paddingHorizontal: 32,
+    textAlign: 'center',
+  },
+  messageContainer: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  errorText: {
+    color: '#d32f2f',
+  },
+  emptyText: {
+    color: Colors.light.icon,
+  },
+  flatListEmpty: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  tabletDetailPlaceholder: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  tabletPlaceholderTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.light.text,
+    marginBottom: 4,
+  },
+  tabletPlaceholderSubtitle: {
+    fontSize: 13,
+    color: Colors.light.icon,
+    textAlign: 'center',
+  },
+});
+

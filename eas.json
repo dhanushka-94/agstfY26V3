@@ -1,0 +1,17 @@
+{
+  "build": {
+    "apk20": {
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_NO_GIT": "1"
+      }
+    }
+  },
+  "cli": {
+    "version": ">= 3.0.0",
+    "appVersionSource": "remote"
+  }
+}
+
