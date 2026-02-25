@@ -56,34 +56,7 @@ export default function ContactsScreen() {
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
-  const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-
-  const loadFromCache = useCallback(async () => {
-    try {
-      const raw = await AsyncStorage.getItem(CACHE_KEY);
-      if (!raw) {
-        return { hasCache: false, versionLabel: null as string | null };
-      }
-      const parsed = JSON.parse(raw) as {
-        contacts: Contact[];
-        totalCount?: number;
-        versionLabel?: string | null;
-      };
-      if (Array.isArray(parsed.contacts)) {
-        setContacts(parsed.contacts);
-        setLoadedCount(parsed.contacts.length);
-        if (parsed.totalCount != null) {
-          setTotalCount(parsed.totalCount);
-        } else {
-          setTotalCount(parsed.contacts.length);
-        }
-        return { hasCache: true, versionLabel: parsed.versionLabel ?? null };
-      }
-    } catch {
-      // Ignore cache errors and continue.
-    }
-    return { hasCache: false, versionLabel: null as string | null };
-  }, []);
+  const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const applySearchFilter = useCallback(
     (source: Contact[], mainTerm: string, designationTerm: string, locationTerm: string) => {
@@ -131,6 +104,37 @@ export default function ContactsScreen() {
     },
     [],
   );
+
+  const loadFromCache = useCallback(async () => {
+    try {
+      const raw = await AsyncStorage.getItem(CACHE_KEY);
+      if (!raw) {
+        return { hasCache: false, versionLabel: null as string | null };
+      }
+      const parsed = JSON.parse(raw) as {
+        contacts: Contact[];
+        totalCount?: number;
+        versionLabel?: string | null;
+      };
+      if (Array.isArray(parsed.contacts)) {
+        const baseContacts = parsed.contacts;
+        // Keep full list for filtering and also apply current filters/status rules.
+        setAllContacts(baseContacts);
+        const filtered = applySearchFilter(baseContacts, '', '', '');
+        setContacts(filtered);
+        setLoadedCount(filtered.length);
+        if (parsed.totalCount != null) {
+          setTotalCount(parsed.totalCount);
+        } else {
+          setTotalCount(filtered.length);
+        }
+        return { hasCache: true, versionLabel: parsed.versionLabel ?? null };
+      }
+    } catch {
+      // Ignore cache errors and continue.
+    }
+    return { hasCache: false, versionLabel: null as string | null };
+  }, [applySearchFilter]);
 
   const loadAllContacts = useCallback(async () => {
     setIsLoadingAll(true);
@@ -592,9 +596,6 @@ const styles = StyleSheet.create({
   tabletDetailPane: {
     flex: 1.2,
     paddingHorizontal: 16,
-    paddingVertical: 8,
-  },
-  tabletDetailContent: {
     paddingVertical: 8,
   },
   tabletDetailName: {

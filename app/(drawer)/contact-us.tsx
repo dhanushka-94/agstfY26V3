@@ -27,7 +27,7 @@ export default function ContactUsScreen() {
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Organization</Text>
-        <Text style={styles.line}>Television &amp; Farm Broadcasting Service</Text>
+        <Text style={styles.line}>Television & Farm Broadcasting Service</Text>
         <Text style={styles.line}>National Agriculture Information and Communication Center</Text>
         <Text style={styles.line}>Gannoruwa, Peradeniya</Text>
       </View>

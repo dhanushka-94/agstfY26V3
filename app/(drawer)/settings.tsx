@@ -208,7 +208,7 @@ export default function SettingsScreen() {
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Support &amp; feedback</Text>
+        <Text style={styles.sectionTitle}>Support & feedback</Text>
 
         <TouchableOpacity style={styles.linkRow} onPress={openFeedbackEmail}>
           <Ionicons name="mail-outline" size={18} color={Colors.light.tint} />
