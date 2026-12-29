@@ -11,28 +11,24 @@ import {
   ScrollView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 
 import { Colors } from '@/constants/theme';
 import { Contact, fetchContacts, fetchLatestVersionLabel } from '@/constants/api';
-
-// Used to ensure we only fetch from the API once per app run.
-let hasFetchedContactsOnce = false;
-let forceManualReloadOnce = false;
-
-export function resetContactsFetchFlag() {
-  // Used by the Update Contacts screen to force a full reload,
-  // even if the cached version matches the server version.
-  hasFetchedContactsOnce = false;
-  forceManualReloadOnce = true;
-}
+import {
+  CONTACTS_CACHE_KEY,
+  FORCE_RELOAD_KEY,
+  clearManualContactsReloadRequest,
+  hasFetchedContactsThisSession,
+  isManualContactsReloadRequested,
+  markContactsFetchedThisSession,
+} from '@/constants/contacts-sync';
 
 const PAGE_SIZE = 50;
 const SEARCH_DEBOUNCE_MS = 400;
-const CACHE_KEY = 'agriStaffContactsCacheV1';
-const FORCE_RELOAD_KEY = 'agriStaffForceReload';
+const CACHE_KEY = CONTACTS_CACHE_KEY;
 const TABLET_MIN_WIDTH = 768;
 
 export default function ContactsScreen() {
@@ -57,6 +53,7 @@ export default function ContactsScreen() {
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isSyncingRef = useRef(false);
 
   const applySearchFilter = useCallback(
     (source: Contact[], mainTerm: string, designationTerm: string, locationTerm: string) => {
@@ -235,45 +232,71 @@ export default function ContactsScreen() {
     }
   }, [search, designationFilter, locationFilter, loadFromCache, applySearchFilter]);
 
-  useEffect(() => {
-    // On app open, only fetch from API when version has changed or no cache exists.
-    (async () => {
-      if (!hasFetchedContactsOnce) {
-        const forceReloadFlag = await AsyncStorage.getItem(FORCE_RELOAD_KEY);
-        const shouldForceReload = forceReloadFlag === 'true';
+  const syncContacts = useCallback(async () => {
+    if (isSyncingRef.current) {
+      return;
+    }
+    isSyncingRef.current = true;
 
-        const { hasCache, versionLabel } = await loadFromCache();
-        let remoteVersion: string | null = null;
+    try {
+      const forceReloadFlag = await AsyncStorage.getItem(FORCE_RELOAD_KEY);
+      const shouldForceReload =
+        forceReloadFlag === 'true' || isManualContactsReloadRequested();
+
+      if (shouldForceReload) {
+        // Manual update: always download again, even if the cached version
+        // already matches the server. Keep showing the update screen.
+        setInitialFetchDone(false);
+        setLoadMode('update');
+        await loadAllContacts();
+        clearManualContactsReloadRequest();
         try {
-          remoteVersion = await fetchLatestVersionLabel();
-        } catch {
-          remoteVersion = null;
-        }
-
-        if (shouldForceReload || forceManualReloadOnce) {
-          // Manual update requested: always reload all contacts.
-          setLoadMode('update');
-          await loadAllContacts();
-          forceManualReloadOnce = false;
           await AsyncStorage.removeItem(FORCE_RELOAD_KEY);
-        } else if (hasCache && remoteVersion && versionLabel && remoteVersion === versionLabel) {
-          // Cached data is already on latest version; just use cache.
-          setInitialFetchDone(true);
-          setLoadMode('idle');
-        } else {
-          // Version changed or no cache: fetch everything.
-          setLoadMode(hasCache ? 'update' : 'initial');
-          await loadAllContacts();
+        } catch {
+          // ignore
         }
+        markContactsFetchedThisSession();
+        return;
+      }
 
-        hasFetchedContactsOnce = true;
-      } else {
-        // We already fetched during this app session; just mark initial load as done.
+      if (hasFetchedContactsThisSession()) {
+        // Drawer keeps this screen mounted; just restore cached contacts if needed.
+        if (allContacts.length === 0) {
+          await loadFromCache();
+        }
         setInitialFetchDone(true);
         setLoadMode('idle');
+        return;
       }
-    })();
-  }, [loadAllContacts]);
+
+      const { hasCache, versionLabel } = await loadFromCache();
+      let remoteVersion: string | null = null;
+      try {
+        remoteVersion = await fetchLatestVersionLabel();
+      } catch {
+        remoteVersion = null;
+      }
+
+      if (hasCache && (remoteVersion == null || remoteVersion === versionLabel)) {
+        // Use cache: offline, or already on the latest version.
+        setInitialFetchDone(true);
+        setLoadMode('idle');
+      } else {
+        setLoadMode(hasCache ? 'update' : 'initial');
+        await loadAllContacts();
+      }
+
+      markContactsFetchedThisSession();
+    } finally {
+      isSyncingRef.current = false;
+    }
+  }, [allContacts.length, loadAllContacts, loadFromCache]);
+
+  useFocusEffect(
+    useCallback(() => {
+      syncContacts();
+    }, [syncContacts]),
+  );
 
   useEffect(() => {
     if (searchTimeoutRef.current) {

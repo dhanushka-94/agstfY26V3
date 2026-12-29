@@ -5,10 +5,13 @@ import { useRouter } from 'expo-router';
 
 import { Colors } from '@/constants/theme';
 import { fetchLatestVersionLabel } from '@/constants/api';
-import { resetContactsFetchFlag } from './contacts';
+import {
+  CONTACTS_CACHE_KEY,
+  FORCE_RELOAD_KEY,
+  requestManualContactsReload,
+} from '@/constants/contacts-sync';
 
-const CACHE_KEY = 'agriStaffContactsCacheV1';
-const FORCE_RELOAD_KEY = 'agriStaffForceReload';
+const CACHE_KEY = CONTACTS_CACHE_KEY;
 
 export default function UpdateContactsScreen() {
   const router = useRouter();
@@ -85,22 +88,17 @@ export default function UpdateContactsScreen() {
   }, []);
 
   const handleUpdate = async () => {
-    // Clear cached contacts so a fresh copy is always downloaded,
-    // even if the version number hasn't changed.
-    try {
-      await AsyncStorage.removeItem(CACHE_KEY);
-    } catch {
-      // ignore cache errors, the manual reload flag below will still force a refresh
-    }
-
+    // Keep the existing cache until the new download succeeds, so a failed
+    // update does not wipe offline data. The force-reload flag makes the
+    // contacts screen download again even if the version is unchanged.
     try {
       await AsyncStorage.setItem(FORCE_RELOAD_KEY, 'true');
     } catch {
       // ignore
     }
 
-    resetContactsFetchFlag();
-    router.push('/contacts');
+    requestManualContactsReload();
+    router.navigate('/contacts');
   };
 
   const handleCheckNow = () => {
