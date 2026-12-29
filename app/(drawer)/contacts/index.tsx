@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -28,6 +29,35 @@ import {
 } from '@/constants/contacts-sync';
 
 const PAGE_SIZE = 100;
+const CONTACTS_LIST_NATIVE_ID = 'agri-contacts-list';
+
+function hideContactsListScrollbarOnWeb() {
+  if (Platform.OS !== 'web' || typeof document === 'undefined') {
+    return;
+  }
+
+  const styleId = 'agri-contacts-list-scrollbar-style';
+  if (document.getElementById(styleId)) {
+    return;
+  }
+
+  const style = document.createElement('style');
+  style.id = styleId;
+  style.textContent = `
+    #${CONTACTS_LIST_NATIVE_ID},
+    #${CONTACTS_LIST_NATIVE_ID} * {
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+    #${CONTACTS_LIST_NATIVE_ID}::-webkit-scrollbar,
+    #${CONTACTS_LIST_NATIVE_ID} *::-webkit-scrollbar {
+      display: none;
+      width: 0;
+      height: 0;
+    }
+  `;
+  document.head.appendChild(style);
+}
 const SEARCH_DEBOUNCE_MS = 400;
 const CACHE_KEY = CONTACTS_CACHE_KEY;
 
@@ -37,6 +67,10 @@ export default function ContactsScreen() {
   const isFocused = useIsFocused();
   const { isWideLayout, isCompact, horizontalPadding } = useAppLayout();
   const wasWideLayoutRef = useRef(isWideLayout);
+
+  useEffect(() => {
+    hideContactsListScrollbarOnWeb();
+  }, []);
 
   const [allContacts, setAllContacts] = useState<Contact[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -558,10 +592,13 @@ export default function ContactsScreen() {
       <View style={styles.container}>
         {searchAndFilters}
         <FlatList
+          nativeID={CONTACTS_LIST_NATIVE_ID}
           data={contacts}
           keyExtractor={keyExtractor}
           renderItem={renderItem}
           refreshing={false}
+          showsVerticalScrollIndicator={false}
+          showsHorizontalScrollIndicator={false}
           ListEmptyComponent={
             !isLoadingAll ? (
               <View style={styles.messageContainer}>
@@ -583,11 +620,14 @@ export default function ContactsScreen() {
       <View style={styles.tabletContent}>
         <View style={styles.tabletListPane}>
           <FlatList
+            nativeID={CONTACTS_LIST_NATIVE_ID}
             data={contacts}
             keyExtractor={keyExtractor}
             renderItem={renderItem}
             extraData={selectedContact?.id}
             refreshing={false}
+            showsVerticalScrollIndicator={false}
+            showsHorizontalScrollIndicator={false}
             ListEmptyComponent={
               !isLoadingAll ? (
                 <View style={styles.messageContainer}>
