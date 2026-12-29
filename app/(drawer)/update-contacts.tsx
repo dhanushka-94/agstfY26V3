@@ -6,13 +6,11 @@ import { useRouter } from 'expo-router';
 import { Colors } from '@/constants/theme';
 import { fetchLatestVersionLabel } from '@/constants/api';
 import {
-  CONTACTS_CACHE_KEY,
   FORCE_RELOAD_KEY,
   requestManualContactsReload,
 } from '@/constants/contacts-sync';
+import { readContactsCache } from '@/constants/contacts-cache';
 import { CONTENT_MAX_WIDTH, useAppLayout } from '@/constants/layout';
-
-const CACHE_KEY = CONTACTS_CACHE_KEY;
 
 export default function UpdateContactsScreen() {
   const router = useRouter();
@@ -26,12 +24,8 @@ export default function UpdateContactsScreen() {
   const refreshVersionInfo = async (showPopup?: boolean) => {
     let cachedV: string | null = null;
     try {
-      const raw = await AsyncStorage.getItem(CACHE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as {
-          updatedAt?: string;
-          versionLabel?: string | null;
-        };
+      const parsed = await readContactsCache();
+      if (parsed) {
         if (parsed.updatedAt) {
           const dateOnly = parsed.updatedAt.split('T')[0];
           setLastUpdatedAt(dateOnly);

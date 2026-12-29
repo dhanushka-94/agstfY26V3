@@ -14,12 +14,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 
 import { Colors } from '@/constants/theme';
-import { CONTACTS_CACHE_KEY, LEGACY_CONTACTS_CACHE_KEYS } from '@/constants/contacts-sync';
+import { clearContactsCache, getContactsCacheSizeBytes } from '@/constants/contacts-cache';
 import { CONTENT_MAX_WIDTH, useAppLayout } from '@/constants/layout';
 
 const PREF_DEFAULT_ACTION_KEY = 'agriStaffDefaultPhoneAction';
 const PREF_ASK_BEFORE_CALL_KEY = 'agriStaffAskBeforeCall';
-const CACHE_KEY = CONTACTS_CACHE_KEY;
 
 type DefaultAction = 'call' | 'sms' | 'whatsapp';
 
@@ -56,12 +55,7 @@ export default function SettingsScreen() {
   }, []);
 
   const updateCacheSize = async () => {
-    try {
-      const raw = await AsyncStorage.getItem(CACHE_KEY);
-      setCacheSizeBytes(raw ? raw.length : 0);
-    } catch {
-      setCacheSizeBytes(null);
-    }
+    setCacheSizeBytes(await getContactsCacheSizeBytes());
   };
 
   const handleChangeDefaultAction = async (value: DefaultAction) => {
@@ -85,7 +79,7 @@ export default function SettingsScreen() {
 
   const handleClearCacheAndRedownload = async () => {
     try {
-      await AsyncStorage.multiRemove([CACHE_KEY, ...LEGACY_CONTACTS_CACHE_KEYS]);
+      await clearContactsCache();
       await updateCacheSize();
       const clearedMessage =
         'Cached contacts have been removed. They will be downloaded again when you open the contacts list.';

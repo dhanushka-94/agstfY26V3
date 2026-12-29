@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams } from 'expo-router';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,7 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ContactDetailView, useContactShareAction } from '@/components/contact-detail-view';
 import { Colors } from '@/constants/theme';
 import { Contact } from '@/constants/api';
-import { CONTACTS_CACHE_KEY } from '@/constants/contacts-sync';
+import { readContactsCache } from '@/constants/contacts-cache';
 
 export default function ContactDetailScreen() {
   const params = useLocalSearchParams<{ id?: string; contact?: string }>();
@@ -37,12 +36,11 @@ export default function ContactDetailScreen() {
 
     (async () => {
       try {
-        const raw = await AsyncStorage.getItem(CONTACTS_CACHE_KEY);
-        if (!raw) {
+        const parsed = await readContactsCache();
+        if (!parsed) {
           if (!cancelled) setCachedContact(null);
           return;
         }
-        const parsed = JSON.parse(raw) as { contacts?: Contact[] };
         const match = parsed.contacts?.find((item) => String(item.id) === String(params.id)) ?? null;
         if (!cancelled) setCachedContact(match);
       } catch {

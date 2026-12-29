@@ -19,14 +19,13 @@ import { Colors } from '@/constants/theme';
 import { Contact, fetchContacts, fetchLatestVersionLabel } from '@/constants/api';
 import { useAppLayout } from '@/constants/layout';
 import {
-  CONTACTS_CACHE_KEY,
-  LEGACY_CONTACTS_CACHE_KEYS,
   FORCE_RELOAD_KEY,
   clearManualContactsReloadRequest,
   hasFetchedContactsThisSession,
   isManualContactsReloadRequested,
   markContactsFetchedThisSession,
 } from '@/constants/contacts-sync';
+import { readContactsCache, writeContactsCache } from '@/constants/contacts-cache';
 
 const PAGE_SIZE = 100;
 const CONTACTS_LIST_NATIVE_ID = 'agri-contacts-list';
@@ -59,7 +58,6 @@ function hideContactsListScrollbarOnWeb() {
   document.head.appendChild(style);
 }
 const SEARCH_DEBOUNCE_MS = 400;
-const CACHE_KEY = CONTACTS_CACHE_KEY;
 
 export default function ContactsScreen() {
   const router = useRouter();
@@ -137,16 +135,8 @@ export default function ContactsScreen() {
 
   const loadFromCache = useCallback(async () => {
     try {
-      const raw = await AsyncStorage.getItem(CACHE_KEY);
-      if (!raw) {
-        return { hasCache: false, versionLabel: null as string | null };
-      }
-      const parsed = JSON.parse(raw) as {
-        contacts: Contact[];
-        totalCount?: number;
-        versionLabel?: string | null;
-      };
-      if (Array.isArray(parsed.contacts)) {
+      const parsed = await readContactsCache();
+      if (parsed && Array.isArray(parsed.contacts)) {
         const baseContacts = parsed.contacts;
         // Keep full list for filtering and also apply current filters/status rules.
         setAllContacts(baseContacts);
@@ -244,17 +234,12 @@ export default function ContactsScreen() {
       }
 
       try {
-        // Drop the previous API cache first so the new snapshot can fit in storage.
-        await AsyncStorage.multiRemove(LEGACY_CONTACTS_CACHE_KEYS);
-        await AsyncStorage.setItem(
-          CACHE_KEY,
-          JSON.stringify({
-            contacts: accumulated,
-            totalCount: totalFromMeta ?? accumulated.length,
-            updatedAt: new Date().toISOString(),
-            versionLabel: latestVersion,
-          }),
-        );
+        await writeContactsCache({
+          contacts: accumulated,
+          totalCount: totalFromMeta ?? accumulated.length,
+          updatedAt: new Date().toISOString(),
+          versionLabel: latestVersion,
+        });
       } catch {
         // Ignore cache write errors.
       }
