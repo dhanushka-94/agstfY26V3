@@ -3,7 +3,7 @@
     "name": "Agri Staff",
     "slug": "agri-staff",
     "version": "20.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/images/agristaff-logo-color.png",
     "scheme": "agristaffmobileapp26v3",
     "userInterfaceStyle": "light",

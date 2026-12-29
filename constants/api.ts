@@ -1,10 +1,81 @@
 // API configuration and helpers for Agri Staff mobile app.
-// NOTE: Base URL taken from official API documentation.
-// Example: https://api.agristaff.doa.gov.lk/api/contacts.php
-export const API_BASE_URL = 'https://api.agristaff.doa.gov.lk/api';
+// New mobile API: token must be sent in a header, never as ?token=.
+import { Platform } from 'react-native';
 
-// Security token from the API documentation.
-export const API_TOKEN = '6DHanushKABaNdARa802';
+export const API_REMOTE_BASE_URL = 'https://agristaff.olexto.com/api';
+// Expo web is served from localhost, and the API only allows CORS for
+// https://agristaff.olexto.com. Metro proxies /agri-api during web development.
+export const API_BASE_URL =
+  Platform.OS === 'web' ? '/agri-api' : API_REMOTE_BASE_URL;
+
+// Read-only mobile API token.
+export const API_TOKEN = '96eecd1bcce7965b7ad04e3a397878c14f84ffb9bde6899587dca907fbbdf2f1';
+
+const API_HEADERS = {
+  Accept: 'application/json',
+  'X-Api-Token': API_TOKEN,
+};
+
+const RATE_LIMIT_RETRY_ATTEMPTS = 4;
+const RATE_LIMIT_DEFAULT_WAIT_MS = 15000;
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      const error = new Error('Aborted');
+      error.name = 'AbortError';
+      reject(error);
+      return;
+    }
+
+    const timeoutId = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+
+    function onAbort() {
+      clearTimeout(timeoutId);
+      const error = new Error('Aborted');
+      error.name = 'AbortError';
+      reject(error);
+    }
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function apiFetch(url: string, signal?: AbortSignal): Promise<Response> {
+  let lastResponse: Response | null = null;
+
+  for (let attempt = 0; attempt < RATE_LIMIT_RETRY_ATTEMPTS; attempt += 1) {
+    const response = await fetch(url, { signal, headers: API_HEADERS });
+    lastResponse = response;
+
+    if (response.status !== 429) {
+      return response;
+    }
+
+    if (attempt === RATE_LIMIT_RETRY_ATTEMPTS - 1) {
+      return response;
+    }
+
+    const retryAfterHeader = response.headers.get('Retry-After');
+    const retryAfterSeconds = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+    const waitMs = Number.isFinite(retryAfterSeconds)
+      ? Math.max(retryAfterSeconds, 1) * 1000
+      : RATE_LIMIT_DEFAULT_WAIT_MS * (attempt + 1);
+
+    await wait(waitMs, signal);
+  }
+
+  return lastResponse as Response;
+}
+
+function apiUrl(path: string, params?: URLSearchParams): string {
+  const base = `${API_BASE_URL.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
+  const query = params?.toString();
+  return query ? `${base}?${query}` : base;
+}
 
 export interface NamedReference {
   id: number | null;
@@ -172,10 +243,10 @@ export async function fetchContacts(options: FetchContactsOptions = {}): Promise
     throw new Error('API_BASE_URL is not configured. Please update constants/api.ts');
   }
 
+  const safePerPage = Math.min(Math.max(perPage, 1), 100);
   const params = new URLSearchParams({
-    token: API_TOKEN,
     page: String(page),
-    per_page: String(perPage),
+    per_page: String(safePerPage),
     // Order by contact ID so list follows ID sequence.
     sort_by: 'id',
     sort_order: 'ASC',
@@ -185,9 +256,9 @@ export async function fetchContacts(options: FetchContactsOptions = {}): Promise
     params.append('search', search.trim());
   }
 
-  const url = `${API_BASE_URL.replace(/\/+$/, '')}/contacts.php?${params.toString()}`;
+  const url = apiUrl('contacts.php', params);
 
-  const response = await fetch(url, { signal });
+  const response = await apiFetch(url, signal);
 
   if (!response.ok) {
     throw new Error(`Network error (${response.status}) while fetching contacts`);
@@ -223,22 +294,25 @@ interface VersionsResponse {
 }
 
 export async function fetchLatestVersionLabel(): Promise<string | null> {
-  const params = new URLSearchParams({
-    token: API_TOKEN,
-    page: '1',
-    limit: '1',
-  });
+  try {
+    const params = new URLSearchParams({
+      page: '1',
+      limit: '1',
+    });
 
-  const url = `${API_BASE_URL.replace(/\/+$/, '')}/versions.php?${params.toString()}`;
-  const response = await fetch(url);
-  if (!response.ok) {
+    const url = apiUrl('versions.php', params);
+    const response = await apiFetch(url);
+    if (!response.ok) {
+      return null;
+    }
+    const json = (await response.json()) as VersionsResponse;
+    if (json.status !== 'success' || !Array.isArray(json.data) || json.data.length === 0) {
+      return null;
+    }
+    const latest = json.data[0];
+    return latest.version_name || null;
+  } catch {
     return null;
   }
-  const json = (await response.json()) as VersionsResponse;
-  if (json.status !== 'success' || !Array.isArray(json.data) || json.data.length === 0) {
-    return null;
-  }
-  const latest = json.data[0];
-  return latest.version_name || null;
 }
 

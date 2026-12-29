@@ -2,7 +2,8 @@
 // Drawer screens stay mounted, so update actions must be readable when
 // the contacts screen is focused again, not only on first mount.
 
-export const CONTACTS_CACHE_KEY = 'agriStaffContactsCacheV1';
+export const CONTACTS_CACHE_KEY = 'agriStaffContactsCacheV2';
+export const LEGACY_CONTACTS_CACHE_KEYS = ['agriStaffContactsCacheV1'];
 export const FORCE_RELOAD_KEY = 'agriStaffForceReload';
 
 let hasFetchedContactsOnce = false;

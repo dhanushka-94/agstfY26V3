@@ -3,13 +3,11 @@
 
 const https = require('https');
 
-const API_BASE_URL = 'https://api.agristaff.doa.gov.lk/api';
-const API_TOKEN = '6DHanushKABaNdARa802';
-const PER_PAGE = 500;
+const API_TOKEN = '96eecd1bcce7965b7ad04e3a397878c14f84ffb9bde6899587dca907fbbdf2f1';
+const PER_PAGE = 100;
 
 function fetchPage(page) {
-  const url = new URL('/contacts.php', API_BASE_URL);
-  url.searchParams.set('token', API_TOKEN);
+  const url = new URL('/api/contacts.php', 'https://agristaff.olexto.com');
   url.searchParams.set('page', String(page));
   url.searchParams.set('per_page', String(PER_PAGE));
   url.searchParams.set('sort_by', 'fullName');
@@ -17,7 +15,7 @@ function fetchPage(page) {
 
   return new Promise((resolve, reject) => {
     https
-      .get(url, (res) => {
+      .get(url, { headers: { 'X-Api-Token': API_TOKEN, Accept: 'application/json' } }, (res) => {
         let data = '';
         res.on('data', (chunk) => {
           data += chunk;

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 
@@ -10,11 +10,13 @@ import {
   FORCE_RELOAD_KEY,
   requestManualContactsReload,
 } from '@/constants/contacts-sync';
+import { CONTENT_MAX_WIDTH, useAppLayout } from '@/constants/layout';
 
 const CACHE_KEY = CONTACTS_CACHE_KEY;
 
 export default function UpdateContactsScreen() {
   const router = useRouter();
+  const { horizontalPadding } = useAppLayout();
 
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [cachedVersion, setCachedVersion] = useState<string | null>(null);
@@ -79,7 +81,11 @@ export default function UpdateContactsScreen() {
     }
 
     if (showPopup && popupTitle && popupMessage) {
-      Alert.alert(popupTitle, popupMessage);
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.alert(`${popupTitle}\n\n${popupMessage}`);
+      } else {
+        Alert.alert(popupTitle, popupMessage);
+      }
     }
   };
 
@@ -106,7 +112,9 @@ export default function UpdateContactsScreen() {
   };
 
   return (
-    <View style={styles.container}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={[styles.content, { paddingHorizontal: horizontalPadding }]}>
       <Text style={styles.heading}>Update Contacts</Text>
       <Text style={styles.text}>
         Tap the button below to refresh all contacts from the server. This will fetch the latest
@@ -152,7 +160,7 @@ export default function UpdateContactsScreen() {
         Note: An internet connection is required. After updating, the data will be available
         offline.
       </Text>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -160,7 +168,13 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: Colors.light.background,
-    padding: 16,
+  },
+  content: {
+    paddingVertical: 16,
+    paddingBottom: 28,
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
   },
   heading: {
     fontSize: 20,

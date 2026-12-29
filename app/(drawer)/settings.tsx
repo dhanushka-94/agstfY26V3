@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Linking,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,15 +14,18 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 
 import { Colors } from '@/constants/theme';
+import { CONTACTS_CACHE_KEY, LEGACY_CONTACTS_CACHE_KEYS } from '@/constants/contacts-sync';
+import { CONTENT_MAX_WIDTH, useAppLayout } from '@/constants/layout';
 
 const PREF_DEFAULT_ACTION_KEY = 'agriStaffDefaultPhoneAction';
 const PREF_ASK_BEFORE_CALL_KEY = 'agriStaffAskBeforeCall';
-const CACHE_KEY = 'agriStaffContactsCacheV1';
+const CACHE_KEY = CONTACTS_CACHE_KEY;
 
 type DefaultAction = 'call' | 'sms' | 'whatsapp';
 
 export default function SettingsScreen() {
   const navigation = useNavigation<any>();
+  const { horizontalPadding } = useAppLayout();
 
   const [defaultAction, setDefaultAction] = useState<DefaultAction>('call');
   const [askBeforeCall, setAskBeforeCall] = useState<boolean>(true);
@@ -81,14 +85,21 @@ export default function SettingsScreen() {
 
   const handleClearCacheAndRedownload = async () => {
     try {
-      await AsyncStorage.removeItem(CACHE_KEY);
+      await AsyncStorage.multiRemove([CACHE_KEY, ...LEGACY_CONTACTS_CACHE_KEYS]);
       await updateCacheSize();
-      Alert.alert(
-        'Cache cleared',
-        'Cached contacts have been removed. They will be downloaded again when you open the contacts list.',
-      );
+      const clearedMessage =
+        'Cached contacts have been removed. They will be downloaded again when you open the contacts list.';
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.alert(`Cache cleared\n\n${clearedMessage}`);
+      } else {
+        Alert.alert('Cache cleared', clearedMessage);
+      }
     } catch {
-      Alert.alert('Error', 'Could not clear cached data. Please try again.');
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.alert('Error\n\nCould not clear cached data. Please try again.');
+      } else {
+        Alert.alert('Error', 'Could not clear cached data. Please try again.');
+      }
     }
   };
 
@@ -116,7 +127,9 @@ export default function SettingsScreen() {
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={[styles.content, { paddingHorizontal: horizontalPadding }]}>
       <Text style={styles.heading}>Settings</Text>
 
       <View style={styles.section}>
@@ -235,8 +248,11 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.background,
   },
   content: {
-    padding: 16,
+    paddingVertical: 16,
     paddingBottom: 24,
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
   },
   heading: {
     fontSize: 20,

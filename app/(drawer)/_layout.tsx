@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { Image, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { fetchLatestVersionLabel } from '@/constants/api';
+import { useAppLayout } from '@/constants/layout';
 import { Colors } from '@/constants/theme';
 
 function CustomDrawerContent(props: any) {
@@ -174,52 +175,74 @@ function CustomDrawerContent(props: any) {
 }
 
 export default function DrawerLayout() {
+  const { width, isCompact } = useAppLayout();
+
   return (
     <Drawer
       initialRouteName="contacts/index"
       drawerContent={(props) => <CustomDrawerContent {...props} />}
-      screenOptions={({ navigation, route }) => ({
-        headerStyle: { backgroundColor: Colors.light.background },
-        headerTintColor: Colors.light.text,
-        headerTitleAlign: 'left',
-        headerShadowVisible: false,
-        headerTitle: () => (
-          <View style={styles.headerTitleContainer}>
-            <Image
-              source={require('@/assets/images/agristaff-logo-color.png')}
-              style={styles.headerLogo}
-              resizeMode="contain"
-            />
-            <View>
-              <Text style={styles.headerTitleText}>Agri Staff</Text>
-              <Text style={styles.headerSubtitleText}>
-                Contact Directory of Department of Agriculture
-              </Text>
+      screenOptions={({ navigation, route }) => {
+        const isContactsPage = route.name === 'contacts/index';
+        return {
+          headerStyle: { backgroundColor: Colors.light.background },
+          headerTintColor: Colors.light.text,
+          headerTitleAlign: 'left',
+          headerShadowVisible: false,
+          headerTitle: () => (
+            <View
+              style={[
+                styles.headerTitleContainer,
+                { maxWidth: Math.max(width - (isContactsPage ? 96 : 128), 120) },
+              ]}>
+              <Image
+                source={require('@/assets/images/agristaff-logo-color.png')}
+                style={styles.headerLogo}
+                resizeMode="contain"
+              />
+              <View style={styles.headerTextContainer}>
+                <Text style={styles.headerTitleText} numberOfLines={1}>
+                  Agri Staff
+                </Text>
+                <Text style={styles.headerSubtitleText} numberOfLines={1}>
+                  {isCompact
+                    ? 'Contact Directory'
+                    : 'Contact Directory of Department of Agriculture'}
+                </Text>
+              </View>
             </View>
-          </View>
-        ),
-        headerLeft: () => (
-          <View style={styles.headerMenuWrapper}>
-            {(route.name === 'about' || route.name === 'contact-us') && (
-              <TouchableOpacity
-                onPress={() => navigation.goBack()}
-                style={styles.headerBackButton}>
-                <Ionicons name="arrow-back-outline" size={20} color={Colors.light.tint} />
-              </TouchableOpacity>
-            )}
-            <View style={styles.headerMenuButton}>
-              <DrawerToggleButton tintColor={Colors.light.tint} />
+          ),
+          headerLeft: () => (
+            <View style={styles.headerMenuWrapper}>
+              {isContactsPage ? null : (
+                <TouchableOpacity
+                  onPress={() => {
+                    if (navigation.canGoBack()) {
+                      navigation.goBack();
+                      return;
+                    }
+                    navigation.navigate('contacts/index');
+                  }}
+                  style={styles.headerBackButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Go back">
+                  <Ionicons name="arrow-back-outline" size={20} color={Colors.light.tint} />
+                </TouchableOpacity>
+              )}
+              <View style={styles.headerMenuButton}>
+                <DrawerToggleButton tintColor={Colors.light.tint} />
+              </View>
             </View>
-          </View>
-        ),
-        drawerActiveTintColor: Colors.light.tint,
-        drawerInactiveTintColor: Colors.light.icon,
-        drawerType: 'slide',
-        drawerItemStyle: {
-          marginVertical: 0,
-          paddingVertical: 0,
-        },
-      })}>
+          ),
+          drawerActiveTintColor: Colors.light.tint,
+          drawerInactiveTintColor: Colors.light.icon,
+          drawerType: width >= 600 ? 'front' : 'slide',
+          drawerStyle: { width: Math.min(320, Math.max(260, width * 0.78)) },
+          drawerItemStyle: {
+            marginVertical: 0,
+            paddingVertical: 0,
+          },
+        };
+      }}>
       <Drawer.Screen
         name="contacts/index"
         options={{
@@ -337,6 +360,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     columnGap: 8,
+    flexShrink: 1,
+  },
+  headerTextContainer: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   headerLogo: {
     width: 24,

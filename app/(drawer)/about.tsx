@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Constants from 'expo-constants';
 
 import { Colors } from '@/constants/theme';
 import { fetchLatestVersionLabel } from '@/constants/api';
+import { CONTENT_MAX_WIDTH, useAppLayout } from '@/constants/layout';
 
 export default function AboutScreen() {
   const [databaseVersion, setDatabaseVersion] = useState<string | null>(null);
+  const { horizontalPadding } = useAppLayout();
 
   const appVersion =
     (Constants.expoConfig && Constants.expoConfig.version) ||
@@ -23,7 +25,9 @@ export default function AboutScreen() {
   }, []);
 
   return (
-    <View style={styles.container}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={[styles.content, { paddingHorizontal: horizontalPadding }]}>
       <View style={styles.header}>
         <Text style={styles.heading}>About Agri Staff</Text>
         <Text style={styles.description}>
@@ -76,7 +80,7 @@ export default function AboutScreen() {
           <Text style={styles.link}>Privacy Policy</Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -84,7 +88,13 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: Colors.light.background,
-    padding: 16,
+  },
+  content: {
+    paddingVertical: 16,
+    paddingBottom: 28,
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
   },
   header: {
     alignItems: 'center',

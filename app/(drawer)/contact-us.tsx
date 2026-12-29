@@ -1,13 +1,16 @@
 import React from 'react';
-import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { Colors } from '@/constants/theme';
+import { CONTENT_MAX_WIDTH, useAppLayout } from '@/constants/layout';
 
 const PHONE_NUMBER = '+94 81 2 388 388';
 const EMAIL_ADDRESS = 'agristaff@doa.gov.lk';
 
 export default function ContactUsScreen() {
+  const { horizontalPadding } = useAppLayout();
+
   const openPhone = () => {
     Linking.openURL(`tel:${PHONE_NUMBER}`);
   };
@@ -17,7 +20,9 @@ export default function ContactUsScreen() {
   };
 
   return (
-    <View style={styles.container}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={[styles.content, { paddingHorizontal: horizontalPadding }]}>
       <View style={styles.header}>
         <Text style={styles.heading}>Contact Us</Text>
         <Text style={styles.description}>
@@ -64,7 +69,7 @@ export default function ContactUsScreen() {
           </View>
         </View>
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -72,7 +77,13 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: Colors.light.background,
-    padding: 16,
+  },
+  content: {
+    paddingVertical: 16,
+    paddingBottom: 28,
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
   },
   header: {
     alignItems: 'center',
@@ -115,6 +126,7 @@ const styles = StyleSheet.create({
   },
   rowTextContainer: {
     flex: 1,
+    minWidth: 0,
   },
   value: {
     fontSize: 14,

@@ -7,18 +7,19 @@ import {
   TextInput,
   TouchableOpacity,
   View,
-  useWindowDimensions,
-  ScrollView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 
+import { ContactDetailView } from '@/components/contact-detail-view';
 import { Colors } from '@/constants/theme';
 import { Contact, fetchContacts, fetchLatestVersionLabel } from '@/constants/api';
+import { useAppLayout } from '@/constants/layout';
 import {
   CONTACTS_CACHE_KEY,
+  LEGACY_CONTACTS_CACHE_KEYS,
   FORCE_RELOAD_KEY,
   clearManualContactsReloadRequest,
   hasFetchedContactsThisSession,
@@ -26,16 +27,16 @@ import {
   markContactsFetchedThisSession,
 } from '@/constants/contacts-sync';
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 const SEARCH_DEBOUNCE_MS = 400;
 const CACHE_KEY = CONTACTS_CACHE_KEY;
-const TABLET_MIN_WIDTH = 768;
 
 export default function ContactsScreen() {
   const router = useRouter();
   const navigation = useNavigation<any>();
-  const { width } = useWindowDimensions();
-  const isWideLayout = width >= TABLET_MIN_WIDTH;
+  const isFocused = useIsFocused();
+  const { isWideLayout, isCompact, horizontalPadding } = useAppLayout();
+  const wasWideLayoutRef = useRef(isWideLayout);
 
   const [allContacts, setAllContacts] = useState<Contact[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -60,8 +61,6 @@ export default function ContactsScreen() {
       const main = mainTerm.trim().toLowerCase();
       const desig = designationTerm.trim().toLowerCase();
       const loc = locationTerm.trim().toLowerCase();
-
-      if (!main && !desig && !loc) return source;
 
       return source.filter((c) => {
         const name = c.fullName?.toLowerCase() ?? '';
@@ -117,7 +116,12 @@ export default function ContactsScreen() {
         const baseContacts = parsed.contacts;
         // Keep full list for filtering and also apply current filters/status rules.
         setAllContacts(baseContacts);
-        const filtered = applySearchFilter(baseContacts, '', '', '');
+        const filtered = applySearchFilter(
+          baseContacts,
+          search,
+          designationFilter,
+          locationFilter,
+        );
         setContacts(filtered);
         setLoadedCount(filtered.length);
         if (parsed.totalCount != null) {
@@ -131,7 +135,7 @@ export default function ContactsScreen() {
       // Ignore cache errors and continue.
     }
     return { hasCache: false, versionLabel: null as string | null };
-  }, [applySearchFilter]);
+  }, [applySearchFilter, search, designationFilter, locationFilter]);
 
   const loadAllContacts = useCallback(async () => {
     setIsLoadingAll(true);
@@ -206,6 +210,8 @@ export default function ContactsScreen() {
       }
 
       try {
+        // Drop the previous API cache first so the new snapshot can fit in storage.
+        await AsyncStorage.multiRemove(LEGACY_CONTACTS_CACHE_KEYS);
         await AsyncStorage.setItem(
           CACHE_KEY,
           JSON.stringify({
@@ -315,6 +321,26 @@ export default function ContactsScreen() {
     };
   }, [search, designationFilter, locationFilter, applySearchFilter, allContacts]);
 
+  useEffect(() => {
+    if (selectedContact && !contacts.some((contact) => contact.id === selectedContact.id)) {
+      setSelectedContact(null);
+    }
+  }, [contacts, selectedContact]);
+
+  useEffect(() => {
+    // Folding a tablet/foldable should keep the open contact visible on the phone layout.
+    if (wasWideLayoutRef.current && !isWideLayout && selectedContact && isFocused) {
+      router.push({
+        pathname: '/contacts/[id]',
+        params: {
+          id: String(selectedContact.id),
+          contact: JSON.stringify(selectedContact),
+        },
+      });
+    }
+    wasWideLayoutRef.current = isWideLayout;
+  }, [isFocused, isWideLayout, router, selectedContact]);
+
   const handlePressContact = (contact: Contact) => {
     if (isWideLayout) {
       setSelectedContact(contact);
@@ -361,8 +387,16 @@ export default function ContactsScreen() {
       typeIcon = 'ellipse-outline';
     }
 
+    const isSelected = isWideLayout && selectedContact?.id === item.id;
+
     return (
-      <TouchableOpacity style={styles.itemContainer} onPress={() => handlePressContact(item)}>
+      <TouchableOpacity
+        style={[
+          styles.itemContainer,
+          isCompact && styles.itemContainerCompact,
+          isSelected && styles.itemContainerSelected,
+        ]}
+        onPress={() => handlePressContact(item)}>
         <View style={styles.avatarContainer}>
           <Ionicons name={avatarIcon} size={40} color={avatarColor} />
         </View>
@@ -463,7 +497,7 @@ export default function ContactsScreen() {
 
   const searchAndFilters = (
     <>
-      <View style={styles.searchContainer}>
+      <View style={[styles.searchContainer, { marginHorizontal: horizontalPadding }]}>
         <Ionicons name="search-outline" size={18} color={Colors.light.icon} style={styles.searchIcon} />
         <TextInput
           value={search}
@@ -481,7 +515,7 @@ export default function ContactsScreen() {
         )}
       </View>
 
-      <View style={styles.filterContainer}>
+      <View style={[styles.filterContainer, { marginHorizontal: horizontalPadding }]}>
         <Ionicons name="briefcase-outline" size={18} color={Colors.light.icon} style={styles.filterIcon} />
         <TextInput
           value={designationFilter}
@@ -499,7 +533,7 @@ export default function ContactsScreen() {
         )}
       </View>
 
-      <View style={styles.filterContainer}>
+      <View style={[styles.filterContainer, { marginHorizontal: horizontalPadding }]}>
         <Ionicons name="location-outline" size={18} color={Colors.light.icon} style={styles.filterIcon} />
         <TextInput
           value={locationFilter}
@@ -568,26 +602,7 @@ export default function ContactsScreen() {
         </View>
         <View style={styles.tabletDetailPane}>
           {selectedContact ? (
-            <ScrollView contentContainerStyle={styles.tabletDetailContent}>
-              <Text style={styles.tabletDetailName}>
-                {selectedContact.title?.name
-                  ? `${selectedContact.title.name} ${selectedContact.fullName}`
-                  : selectedContact.fullName}
-              </Text>
-              {selectedContact.designation?.name ? (
-                <Text style={styles.tabletDetailLine}>
-                  {selectedContact.designation.name}
-                </Text>
-              ) : null}
-              {selectedContact.institute?.name ? (
-                <Text style={styles.tabletDetailLine}>
-                  {selectedContact.institute.name}
-                </Text>
-              ) : null}
-              {selectedContact.address ? (
-                <Text style={styles.tabletDetailLine}>{selectedContact.address}</Text>
-              ) : null}
-            </ScrollView>
+            <ContactDetailView contact={selectedContact} />
           ) : (
             <View style={styles.tabletDetailPlaceholder}>
               <Text style={styles.tabletPlaceholderTitle}>Select a contact</Text>
@@ -610,30 +625,20 @@ const styles = StyleSheet.create({
   tabletContent: {
     flex: 1,
     flexDirection: 'row',
+    minWidth: 0,
   },
   tabletListPane: {
     flex: 1,
+    minWidth: 0,
+    maxWidth: '46%',
     borderRightWidth: 1,
     borderRightColor: Colors.light.divider,
+    overflow: 'hidden',
   },
   tabletDetailPane: {
     flex: 1.2,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-  },
-  tabletDetailName: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: Colors.light.text,
-    marginBottom: 4,
-  },
-  tabletDetailLine: {
-    fontSize: 13,
-    color: Colors.light.icon,
-    marginTop: 2,
-  },
-  tabletDetailContent: {
-    paddingVertical: 8,
+    minWidth: 0,
+    overflow: 'hidden',
   },
   searchContainer: {
     flexDirection: 'row',
@@ -701,6 +706,14 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 1 },
     shadowRadius: 2,
     elevation: 1,
+  },
+  itemContainerCompact: {
+    marginHorizontal: 8,
+    paddingHorizontal: 10,
+  },
+  itemContainerSelected: {
+    borderColor: Colors.light.tint,
+    backgroundColor: '#F1F8F2',
   },
   typeIconContainer: {
     marginLeft: 8,

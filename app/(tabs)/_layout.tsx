@@ -1,4 +1,5 @@
-// Tabs layout is no longer used. Navigation is handled by the drawer in app/(drawer)/_layout.tsx.
+import { Redirect } from 'expo-router';
+
 export default function TabLayout() {
-  return null;
+  return <Redirect href="/contacts" />;
 }
